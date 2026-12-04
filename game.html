@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#05070f">
+<title>Metro Runner 3D</title>
+<link rel="manifest" href='data:application/manifest+json,{"name":"Metro Runner","short_name":"MetroRun","start_url":".","display":"fullscreen","orientation":"portrait","background_color":"%2305070f","theme_color":"%2305070f","icons":[{"src":"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 192 192%27%3E%3Crect width=%27192%27 height=%27192%27 fill=%27%2305070f%27/%3E%3Ctext x=%2796%27 y=%27120%27 font-size=%2790%27 text-anchor=%27middle%27 fill=%27%23ff2222%27%3E%F0%9F%95%B7%3C/text%3E%3C/svg%3E","sizes":"192x192","type":"image/svg+xml"}]}'>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+  html,body{width:100%;height:100%;overflow:hidden;background:#05070f;font-family:monospace;touch-action:none}
+  #c{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;inset:0;pointer-events:none;color:#fff;font-family:monospace;text-shadow:0 0 8px #000;z-index:10}
+  .score{position:absolute;top:14px;left:16px;font-size:22px;font-weight:bold}
+  .hearts{position:absolute;top:46px;left:16px;font-size:20px;color:#f44}
+  .dist{position:absolute;bottom:12px;left:16px;font-size:12px;color:#9cf}
+  .boss{position:absolute;top:14px;right:16px;width:40vw;max-width:200px;text-align:right;display:none}
+  .boss .name{font-size:11px;color:#fa0;margin-bottom:4px}
+  .boss .bar{height:12px;background:#000;border:1px solid #555;border-radius:6px;overflow:hidden}
+  .boss .fill{height:100%;background:linear-gradient(90deg,#f00,#fa0);width:100%;transition:width .1s}
+  .hint{position:absolute;bottom:12px;right:16px;font-size:11px;color:#888;text-align:right}
+  .tck-warn{position:absolute;top:50%;left:0;right:0;text-align:center;font-size:28px;color:#f44;font-weight:bold;display:none;animation:blink .4s infinite;text-shadow:0 0 20px #f00}
+  @keyframes blink{50%{opacity:.4}}
+  #menu,#over{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;flex-direction:column;justify-content:center;align-items:center;color:#fff;font-family:monospace;text-align:center;z-index:20;padding:20px}
+  #over{display:none}
+  h1{color:#f44;font-size:38px;margin-bottom:20px}
+  #menu h1{color:#4af}
+  p{font-size:18px;margin:6px}
+  button{background:#4af;color:#000;border:none;padding:14px 28px;border-radius:8px;font-family:monospace;font-size:16px;font-weight:bold;margin-top:16px;cursor:pointer}
+  button:active{transform:scale(.95)}
+  .tap{margin-top:26px;font-size:15px;color:#888;animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{opacity:.3}}
+  #photoBtn{background:#fa0;margin-top:10px}
+  #photoStatus{font-size:12px;color:#888;margin-top:8px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div class="score">💰 <span id="score">0</span></div>
+  <div class="hearts" id="hearts">❤❤❤</div>
+  <div class="dist" id="dist">0 м</div>
+  <div class="boss" id="bossBox">
+    <div class="name" id="bossName">Босс</div>
+    <div class="bar"><div class="fill" id="bossFill"></div></div>
+  </div>
+  <div class="hint" id="hint">свайпы • тап = удар</div>
+  <div class="tck-warn" id="tckWarn">⚠ ОБЛАВА ТЦК ⚠</div>
+</div>
+
+<div id="menu">
+  <h1>METRO RUNNER</h1>
+  <p>Побег от ТЦК 🚔</p>
+  <button id="photoBtn">📷 Загрузить своё лицо</button>
+  <div id="photoStatus">лицо не загружено</div>
+  <input type="file" id="photoInput" accept="image/*" capture="user" style="display:none">
+  <button id="startBtn">▶ СТАРТ</button>
+  <p class="tap" style="margin-top:20px">свайпы • тап = удар</p>
+</div>
+
+<div id="over">
+  <h1>ПОЙМАЛИ!</h1>
+  <p>Бумажек: <span id="oScore">0</span></p>
+  <p>Дистанция: <span id="oDist">0</span> м</p>
+  <p>Боссов: <span id="oBoss">0</span></p>
+  <div class="tap">тап — заново</div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ================= ЗВУК (Web Audio синтез) =================
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let actx = null;
+function initAudio(){ if(!actx) actx = new AudioCtx(); if(actx.state==='suspended') actx.resume(); }
+function beep(freq, dur=0.08, type='square', vol=0.08){
+  if(!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+  o.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + dur);
+}
+function sfxCollect(){ beep(880, 0.06, 'sine', 0.06); setTimeout(()=>beep(1320,0.05,'sine',0.05), 40); }
+function sfxHit(){ beep(180, 0.1, 'sawtooth', 0.15); }
+function sfxHurt(){ beep(110, 0.2, 'sawtooth', 0.2); setTimeout(()=>beep(80,0.25,'sawtooth',0.15),60); }
+function sfxJump(){ beep(520, 0.08, 'sine', 0.08); }
+function sfxWeb(){ beep(1400, 0.05, 'sine', 0.06); setTimeout(()=>beep(1000,0.06,'sine',0.05),30); }
+function sfxBoss(){ beep(80,0.3,'sawtooth',0.2); setTimeout(()=>beep(60,0.4,'sawtooth',0.18),200); }
+
+// ================= СЦЕНА =================
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:false, powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = false;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070f);
+scene.fog = new THREE.Fog(0x05070f, 40, 120);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 250);
+camera.position.set(0, 6.5, 13);
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+scene.add(new THREE.AmbientLight(0x4466aa, 0.9));
+const key = new THREE.DirectionalLight(0xffffff, 1.2); key.position.set(5,15,8); scene.add(key);
+const neon1 = new THREE.PointLight(0x00ffff, 2, 40); neon1.position.set(-6, 6, -10); scene.add(neon1);
+const neon2 = new THREE.PointLight(0xff00aa, 2, 40); neon2.position.set(6, 6, -25); scene.add(neon2);
+
+// ================= МИР =================
+const LANES = [-3, 0, 3];
+
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 500),
+  new THREE.MeshStandardMaterial({color:0x1a1d2e, roughness:0.8, metalness:0.2}));
+floor.rotation.x = -Math.PI/2; floor.position.z = -230; scene.add(floor);
+
+for(let i=0;i<3;i++){
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 500),
+    new THREE.MeshStandardMaterial({color:0x333844, emissive:0x001122}));
+  rail.position.set(LANES[i]*1.4, 0.05, -230); scene.add(rail);
+}
+
+// Стены + неон
+for(const side of [-1,1]){
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(0.5, 14, 500),
+    new THREE.MeshStandardMaterial({color:0x0a0d18, roughness:1}));
+  wall.position.set(side*10, 7, -230); scene.add(wall);
+  for(let i=0;i<40;i++){
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.4, 2),
+      new THREE.MeshBasicMaterial({color: side<0?0x00ffff:0xff00aa}));
+    strip.position.set(side*9.7, 3+(i%3), -i*13); scene.add(strip);
+  }
+}
+// Здания за стенами (для свинга) — просто силуэты
+for(let i=0;i<15;i++){
+  const b = new THREE.Mesh(new THREE.BoxGeometry(6, 20+Math.random()*15, 8),
+    new THREE.MeshStandardMaterial({color:0x0a0f1a, emissive:0x000a14}));
+  b.position.set((i%2?1:-1)*(14+Math.random()*4), 10, -i*25);
+  scene.add(b);
+}
+
+// ================= ПЕРСОНАЖ =================
+const player = new THREE.Group();
+const bodyMat = new THREE.MeshStandardMaterial({color:0x4499ff, emissive:0x001133, roughness:0.4});
+const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.0, 4, 8), bodyMat);
+body.position.y = 1.1; player.add(body);
+
+// Голова с текстурой лица
+const headMat = new THREE.MeshStandardMaterial({color:0xffcc99, roughness:0.6});
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 16), headMat);
+head.position.y = 2.05; player.add(head);
+
+// Маска паука (накладка)
+const spideyMask = new THREE.Mesh(new THREE.SphereGeometry(0.44, 16, 16),
+  new THREE.MeshStandardMaterial({color:0xff2222, emissive:0x330000}));
+spideyMask.position.y = 2.05; spideyMask.visible = false; player.add(spideyMask);
+// Глаза маски
+const eyeGeo = new THREE.SphereGeometry(0.09, 8, 8);
+const eyeMat = new THREE.MeshBasicMaterial({color:0xffffff});
+const eyeL = new THREE.Mesh(eyeGeo, eyeMat); eyeL.position.set(-0.15, 2.12, 0.38); eyeL.scale.set(1.6,1,0.5); eyeL.visible=false; player.add(eyeL);
+const eyeR = eyeL.clone(); eyeR.position.x = 0.15; player.add(eyeR);
+
+const limbMat = new THREE.MeshStandardMaterial({color:0x2a5fa8});
+const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.7, 3, 6), limbMat); armL.position.set(-0.55,1.35,0); player.add(armL);
+const armR = armL.clone(); armR.position.x = 0.55; player.add(armR);
+const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.8, 3, 6), new THREE.MeshStandardMaterial({color:0x222833})); legL.position.set(-0.2,0.5,0); player.add(legL);
+const legR = legL.clone(); legR.position.x = 0.2; player.add(legR);
+scene.add(player);
+
+// Паутина — линия
+const webGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+const webMat = new THREE.LineBasicMaterial({color:0xffffff, transparent:true, opacity:0.95, linewidth:2});
+const webLine = new THREE.Line(webGeo, webMat); webLine.visible=false; scene.add(webLine);
+
+// ================= СОСТОЯНИЕ =================
+const S = {
+  lane:1, laneTargetX:0,
+  y:0, vy:0, jumping:false, sliding:0, slidingVis:0,
+  hp:3, inv:0, shield:0, boost:0, spidey:0,
+  score:0, dist:0, speed:8,
+  papers:[], obstacles:[], projectiles:[], particles:[],
+  boss:null, bossCount:0, bossTimer:40*60,
+  frame:0, runPhase:0, over:false, overTime:0, started:false,
+  attacking:0, webTarget:null,
+  // Свинг
+  swinging:false, swingAnchor:null, swingVel:new THREE.Vector3(), ropeLen:0,
+  // ТЦК облава
+  raidActive:false, raidTimer:0, raidWave:0, raidCooldown:600,
+  // Лицо
+  faceTexture:null
+};
+
+// ================= ЗАГРУЗКА ЛИЦА =================
+const photoInput = document.getElementById('photoInput');
+document.getElementById('photoBtn').onclick = ()=>{ photoInput.click(); };
+photoInput.onchange = (e)=>{
+  const file = e.target.files[0]; if(!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev)=>{
+    const img = new Image();
+    img.onload = ()=>{
+      const c = document.createElement('canvas'); c.width=256; c.height=256;
+      const cx = c.getContext('2d');
+      // квадратный кроп по центру
+      const s = Math.min(img.width, img.height);
+      cx.drawImage(img, (img.width-s)/2, (img.height-s)/2, s, s, 0, 0, 256, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      S.faceTexture = tex;
+      headMat.map = tex; headMat.color.setHex(0xffffff); headMat.needsUpdate = true;
+      document.getElementById('photoStatus').textContent = '✅ лицо загружено';
+      beep(1200,0.1,'sine',0.1);
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+};
+
+// ================= ВВОД =================
+let tStart=null;
+canvas.addEventListener('touchstart', e=>{
+  const t=e.changedTouches[0]; tStart={x:t.clientX,y:t.clientY,t:Date.now()};
+  e.preventDefault();
+},{passive:false});
+canvas.addEventListener('touchend', e=>{
+  if(!tStart) return;
+  const t=e.changedTouches[0]; const dx=t.clientX-tStart.x, dy=t.clientY-tStart.y, dt=Date.now()-tStart.t;
+  const TH=28;
+  if(Math.abs(dx)<TH && Math.abs(dy)<TH && dt<300) tapAction();
+  else if(Math.abs(dx)>Math.abs(dy)){ if(dx>TH) laneMove(1); else if(dx<-TH) laneMove(-1); }
+  else { if(dy<-TH) jumpAction(); else if(dy>TH) slideAction(); }
+  tStart=null; e.preventDefault();
+},{passive:false});
+canvas.addEventListener('mousedown', tapAction);
+addEventListener('keydown', e=>{
+  const k=e.key.toLowerCase();
+  if(k==='arrowleft'||k==='a') laneMove(-1);
+  if(k==='arrowright'||k==='d') laneMove(1);
+  if(k===' '||k==='arrowup'||k==='w') jumpAction();
+  if(k==='arrowdown'||k==='s') slideAction();
+  if(k==='f') tapAction();
+  if(k==='r' && S.over && Date.now()-S.overTime>600) resetGame();
+});
+
+function laneMove(d){
+  if(S.over || !S.started) return;
+  const nl = S.lane + d;
+  if(nl>=0 && nl<=2){ S.lane = nl; S.laneTargetX = LANES[nl]; beep(400,0.04,'sine',0.04); }
+}
+function jumpAction(){
+  if(S.over || !S.started) return;
+  if(S.swinging){ releaseSwing(); return; }
+  if(!S.jumping && S.sliding<=0){ S.jumping=true; S.vy=12; sfxJump(); }
+}
+function slideAction(){
+  if(S.over || !S.started) return;
+  if(!S.jumping) S.sliding = 28;
+}
+function tapAction(){
+  if(!S.started){ return; }
+  if(S.over){ if(Date.now()-S.overTime>600) resetGame(); return; }
+  // Паук: паутина в здание -> свинг
+  if(S.spidey > 0){
+    if(S.swinging){ releaseSwing(); return; }
+    startSwing();
+    sfxWeb();
+    S.attacking = 12;
+  } else {
+    S.attacking = 14;
+    if(S.boss && !S.boss.dead && Math.abs(S.boss.mesh.position.z - player.position.z) < 9) hitBoss();
+  }
+}
+
+// ================= СВИНГ НА ПАУТИНЕ =================
+function startSwing(){
+  // Ищем якорь: здание слева/справа или верх
+  const side = player.position.x >= 0 ? 1 : -1;
+  const anchorX = side * (12 + Math.random()*4);
+  const anchorY = 14 + Math.random()*6;
+  const anchorZ = player.position.z - 18 - Math.random()*10;
+  S.swingAnchor = new THREE.Vector3(anchorX, anchorY, anchorZ);
+  S.swinging = true;
+  // Физика: скорость игрока как маятник
+  const dir = new THREE.Vector3(anchorX - player.position.x, anchorY - 2, anchorZ - player.position.z).normalize();
+  S.swingVel.set(dir.x * 14, 6, -S.speed*1.5);
+  S.ropeLen = player.position.distanceTo(S.swingAnchor);
+}
+function releaseSwing(){
+  if(!S.swinging) return;
+  S.swinging = false;
+  S.swingAnchor = null;
+  // Даём импульс вперёд
+  S.vy = Math.max(S.vy, 8);
+  S.jumping = true;
+  webLine.visible = false;
+  beep(600, 0.1, 'sine', 0.08);
+}
+function updateSwing(dt){
+  if(!S.swinging || !S.swingAnchor) return;
+  // Verlet-подобная физика маятника
+  const anchor = S.swingAnchor;
+  const pos = player.position.clone();
+  const toAnchor = new THREE.Vector3().subVectors(anchor, pos);
+  const dist = toAnchor.length();
+  const norm = toAnchor.clone().normalize();
+  // Гравитация
+  S.swingVel.y -= 0.6;
+  // Движение
+  pos.addScaledVector(S.swingVel, dt * 0.05);
+  // Ограничение верёвкой (жёсткая связь)
+  const newToAnchor = new THREE.Vector3().subVectors(anchor, pos);
+  const newDist = newToAnchor.length();
+  if(newDist > S.ropeLen){
+    const correct = newToAnchor.normalize().multiplyScalar(S.ropeLen);
+    pos.copy(anchor).sub(correct);
+    // Отражение скорости по нормали верёвки
+    const n = correct.clone().normalize();
+    const vn = S.swingVel.dot(n);
+    S.swingVel.sub(n.multiplyScalar(vn * 1.2));
+    // Добавляем толчок вперёд (по z)
+    S.swingVel.z -= 0.3;
+  }
+  // Не проваливаемся под пол
+  if(pos.y < 0.5){ pos.y = 0.5; S.swingVel.y = Math.abs(S.swingVel.y) * 0.5; }
+  player.position.copy(pos);
+  S.y = pos.y;
+  // Ограничение по X
+  player.position.x = Math.max(-8, Math.min(8, player.position.x));
+  // Авто-трюк: вращение
+  player.rotation.z = Math.sin(S.frame * 0.15) * 0.6;
+  player.rotation.x = Math.cos(S.frame * 0.12) * 0.4;
+  // Отпускаем, если улетели далеко
+  if(S.frame % 3 === 0 && player.position.distanceTo(anchor) > S.ropeLen * 1.15){
+    releaseSwing();
+  }
+  // Рисуем верёвку
+  const start = new THREE.Vector3(player.position.x, player.position.y + 2.5, player.position.z);
+  webGeo.setFromPoints([start, anchor]);
+  webGeo.attributes.position.needsUpdate = true;
+  webLine.visible = true;
+}
+
+// ================= ХИТ БОССА =================
+function hitBoss(){
+  if(!S.boss || S.boss.dead) return;
+  S.boss.hp--; S.boss.flash = 10;
+  sfxHit();
+  spawnParticles(S.boss.mesh.position, 0xffaa00, 8);
+  if(S.boss.hp<=0){
+    S.boss.dead = true; S.score += 500000; S.shield = 180;
+    sfxBoss();
+    spawnParticles(S.boss.mesh.position, 0xff4400, 30);
+    const r = Math.random();
+    if(r<0.4) dropBonus('spidey');
+    else if(r<0.7) dropBonus('shield');
+    else dropBonus('boost');
+  }
+}
+
+// ================= СПАВН =================
+const paperGeo = new THREE.PlaneGeometry(0.7, 0.9);
+const paperMat = new THREE.MeshBasicMaterial({color:0x33ff66, side:THREE.DoubleSide});
+const carGeo = new THREE.BoxGeometry(2.2, 1.4, 4);
+const carMats = [0xcc3333, 0x3366cc, 0xffaa00, 0x22aa55].map(c=>new THREE.MeshStandardMaterial({color:c, roughness:0.5, metalness:0.4}));
+const barrierGeo = new THREE.BoxGeometry(2.4, 1.2, 0.4);
+const barrierMat = new THREE.MeshStandardMaterial({color:0xffdd33, emissive:0x332200});
+const tckGeo = new THREE.BoxGeometry(1.2, 2.2, 0.6);
+const tckMat = new THREE.MeshStandardMaterial({color:0x44aa44, emissive:0x001100});
+
+function spawnPaper(){
+  const lane=(Math.random()*3)|0;
+  const m = new THREE.Mesh(paperGeo, paperMat);
+  m.position.set(LANES[lane], 1 + Math.random()*1.5, -90);
+  scene.add(m);
+  S.papers.push({mesh:m, lane});
+}
+function spawnObstacle(){
+  const lane=(Math.random()*3)|0, r=Math.random();
+  let m, type;
+  if(r<0.4){ m = new THREE.Mesh(carGeo, carMats[(Math.random()*carMats.length)|0]); m.position.set(LANES[lane],0.7,-90); m.rotation.y=Math.PI; type='car'; }
+  else if(r<0.7){ m = new THREE.Mesh(barrierGeo, barrierMat); m.position.set(LANES[lane],0.6,-90); type='barrier'; }
+  else { m = new THREE.Mesh(tckGeo, tckMat); m.position.set(LANES[lane],1.1,-90); type='tck'; }
+  scene.add(m);
+  S.obstacles.push({mesh:m, lane, type});
+}
+function dropBonus(kind){
+  const colors = {spidey:0xff2222, shield:0x00ffff, boost:0xff00ff};
+  const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), new THREE.MeshBasicMaterial({color:colors[kind]}));
+  m.position.set(player.position.x, 1.2, player.position.z - 4);
+  scene.add(m);
+  S.papers.push({mesh:m, lane:S.lane, bonus:kind});
+}
+
+// ================= ТЦК ОБЛАВА =================
+function startRaid(){
+  S.raidActive = true; S.raidWave = 0; S.raidTimer = 0;
+  document.getElementById('tckWarn').style.display = 'block';
+  sfxBoss();
+  if(navigator.vibrate) navigator.vibrate([100,50,100,50,100]);
+  // Спавним волну ТЦКшников
+  spawnRaidWave();
+}
+function spawnRaidWave(){
+  S.raidWave++;
+  // 3-5 ТЦКшников на разных полосах
+  const count = 3 + Math.floor(S.raidWave/2);
+  for(let i=0;i<count;i++){
+    const lane = (Math.random()*3)|0;
+    const m = new THREE.Mesh(tckGeo, tckMat);
+    m.position.set(LANES[lane], 1.1, -60 - i*8);
+    scene.add(m);
+    S.obstacles.push({mesh:m, lane, type:'tck', raid:true, patrol:true, baseX:LANES[lane]});
+  }
+  beep(200, 0.15, 'sawtooth', 0.12);
+}
+function updateRaid(){
+  if(!S.raidActive) return;
+  S.raidTimer++;
+  // ТЦКшники бегут на игрока (качаются)
+  S.obstacles.forEach(o=>{
+    if(o.raid && o.patrol){
+      o.mesh.position.x = o.baseX + Math.sin(S.raidTimer*0.05 + o.mesh.position.z) * 1.5;
+    }
+  });
+  // Волна каждые 5 сек
+  if(S.raidTimer % 300 === 0 && S.raidTimer > 0){
+    if(S.raidWave < 3){ spawnRaidWave(); }
+    else { endRaid(); }
+  }
+}
+function endRaid(){
+  S.raidActive = false;
+  document.getElementById('tckWarn').style.display = 'none';
+  S.raidCooldown = 900 + Math.random()*600;
+  S.score += 100000;
+  beep(1000,0.15,'sine',0.1); setTimeout(()=>beep(1500,0.2,'sine',0.1),100);
+}
+
+// ================= БОССЫ =================
+const BOSS_TYPES = [
+  {name:'ТЦКшник', color:0xcc3333, atk:'papers', hp:3},
+  {name:'Повестка-Летучка', color:0xeeeeee, atk:'dash', hp:2},
+  {name:'Броневик ТЦК', color:0x444466, atk:'spikes', hp:4},
+  {name:'Сержант-Мобилизатор', color:0xaa6633, atk:'papers', hp:5},
+  {name:'Майор-Уклонист', color:0x66aa33, atk:'dash', hp:3},
+  {name:'Генерал-Мобилизатор', color:0x992299, atk:'papers', hp:7},
+];
+const PREFIX=['Старший','Младший','Безумный','Железный','Быстрый','Голодный','Кровавый','Хитрый','Тупой','Легендарный','Проклятый','Бессмертный'];
+function makeBoss(){
+  S.bossCount++;
+  const t = BOSS_TYPES[(Math.random()*BOSS_TYPES.length)|0];
+  const p = PREFIX[(Math.random()*PREFIX.length)|0];
+  const hp = t.hp + Math.floor(S.bossCount/3);
+  const mesh = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.4, 1.6),
+    new THREE.MeshStandardMaterial({color:t.color, emissive:t.color, emissiveIntensity:0.3}));
+  body.position.y = 2; mesh.add(body);
+  const eye = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.3, 0.1), new THREE.MeshBasicMaterial({color:0xff0000}));
+  eye.position.set(0, 2.8, 0.85); mesh.add(eye);
+  mesh.position.set(0, 0, -25);
+  scene.add(mesh);
+  document.getElementById('bossBox').style.display='block';
+  document.getElementById('bossName').textContent = `${p} ${t.name} #${S.bossCount}`;
+  document.getElementById('bossFill').style.width = '100%';
+  return { type:t, hp, maxhp:hp, mesh, dead:false, atkTimer:90, atkCooldown:100, phase:0, flash:0 };
+}
+
+// ================= ЧАСТИЦЫ =================
+function spawnParticles(pos, color, n){
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array(n*3);
+  const velocities = [];
+  for(let i=0;i<n;i++){
+    positions[i*3]=pos.x; positions[i*3+1]=pos.y+1; positions[i*3+2]=pos.z;
+    velocities.push(new THREE.Vector3((Math.random()-.5)*8, Math.random()*8, (Math.random()-.5)*8));
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({color, size:0.25, transparent:true, opacity:1});
+  const pts = new THREE.Points(geo, mat); scene.add(pts);
+  S.particles.push({pts, velocities, life:40, maxLife:40});
+}
+
+// ================= UPDATE =================
+function update(dt){
+  if(S.over || !S.started) return;
+  S.frame++;
+  S.runPhase += 0.25;
+  S.speed = 8 + Math.min(14, S.dist/400);
+
+  // Свинг (переопределяет движение)
+  if(S.swinging){
+    updateSwing(dt);
+  } else {
+    player.position.x += (S.laneTargetX - player.position.x) * 0.18;
+    if(S.jumping){ S.y += S.vy*0.05; S.vy -= 0.9; if(S.y<=0){ S.y=0; S.vy=0; S.jumping=false; } }
+    if(S.sliding>0) S.sliding--;
+    S.slidingVis += ((S.sliding>0?1:0) - S.slidingVis) * 0.3;
+    player.position.y = S.y + Math.abs(Math.sin(S.runPhase))*0.1;
+    player.rotation.x = S.slidingVis * 1.2;
+    player.scale.y = 1 - S.slidingVis*0.5;
+  }
+
+  // Анимация бега
+  const swing = Math.sin(S.runPhase) * 0.6;
+  armL.rotation.x = swing; armR.rotation.x = -swing;
+  legL.rotation.x = -swing; legR.rotation.x = swing;
+
+  // Костюм паука
+  if(S.spidey > 0){
+    S.spidey--;
+    bodyMat.color.setHex(0xff2222); bodyMat.emissive.setHex(0x330000);
+    spideyMask.visible = true; head.visible = false;
+    eyeL.visible = true; eyeR.visible = true;
+  } else {
+    bodyMat.color.setHex(0x4499ff); bodyMat.emissive.setHex(0x001133);
+    spideyMask.visible = false; head.visible = true;
+    eyeL.visible = false; eyeR.visible = false;
+    player.rotation.z *= 0.9;
+    if(S.swinging) releaseSwing();
+  }
+
+  // Паутина-линия (не свинг)
+  if(S.attacking > 0 && S.webTarget && !S.swinging){
+    const start = new THREE.Vector3(player.position.x, player.position.y+2.5, player.position.z);
+    const end = new THREE.Vector3(S.webTarget.x, S.webTarget.y, S.webTarget.z);
+    webGeo.setFromPoints([start, end]);
+    webGeo.attributes.position.needsUpdate = true;
+    webLine.visible = true;
+  } else if(!S.swinging){
+    webLine.visible = false;
+  }
+  if(S.attacking > 0) S.attacking--;
+
+  // Движение объектов
+  const spd = S.speed * (S.boost>0?1.8:1);
+  S.papers.forEach(p=>{
+    p.mesh.position.z += spd*0.05;
+    if(!p.bonus) p.mesh.rotation.y += 0.1; else p.mesh.rotation.x += 0.15;
+    const dx = Math.abs(p.mesh.position.x - player.position.x);
+    const dy = Math.abs(p.mesh.position.y - (player.position.y+1));
+    const dz = Math.abs(p.mesh.position.z - player.position.z);
+    if(dx<1.2 && dy<1.8 && dz<1.5){
+      p.mesh.visible=false; p.mesh.position.z=999;
+      if(p.bonus){
+        if(p.bonus==='spidey'){ S.spidey=600; S.hp=Math.min(3,S.hp+1); }
+        if(p.bonus==='shield'){ S.shield=200; }
+        if(p.bonus==='boost'){ S.boost=150; }
+        spawnParticles(p.mesh.position, 0xffaa00, 15);
+      } else {
+        S.score += 1000; sfxCollect();
+        spawnParticles(p.mesh.position, 0x33ff66, 4);
+        if(Math.random()<0.1) S.hp=Math.min(3,S.hp+1);
+      }
+    }
+  });
+  S.papers = S.papers.filter(p=>{ if(p.mesh.position.z>10){ scene.remove(p.mesh); return false; } return true; });
+
+  S.obstacles.forEach(o=>{
+    o.mesh.position.z += spd*0.05;
+    const dx = Math.abs(o.mesh.position.x - player.position.x);
+    const dz = Math.abs(o.mesh.position.z - player.position.z);
+    if(dx<1.4 && dz<2 && S.inv<=0 && !S.swinging){
+      let dodged = false;
+      if(o.type==='barrier' && S.y>1.2) dodged=true;
+      if(o.type==='car' && S.y>1.5) dodged=true;
+      if(o.type==='tck' && S.slidingVis>0.5) dodged=true;
+      if(!dodged){ takeDamage(); o.mesh.visible=false; o.mesh.position.z=999; }
+    }
+  });
+  S.obstacles = S.obstacles.filter(o=>{ if(o.mesh.position.z>10){ scene.remove(o.mesh); return false; } return true; });
+
+  // Спавн
+  if(!S.raidActive){
+    if(S.frame % Math.max(18, 55 - Math.floor(S.dist/600)) === 0) spawnObstacle();
+    if(S.frame % 22 === 0) spawnPaper();
+  } else {
+    if(S.frame % 30 === 0) spawnPaper();
+  }
+
+  // ТЦК облава
+  S.raidCooldown--;
+  if(!S.raidActive && S.raidCooldown<=0 && S.dist>800){ startRaid(); }
+  updateRaid();
+
+  // Босс
+  S.bossTimer--;
+  if(!S.boss && S.bossTimer<=0 && S.dist>300 && !S.raidActive){ S.boss=makeBoss(); S.bossTimer=1800; sfxBoss(); }
+  if(S.boss){
+    const b = S.boss;
+    b.phase++;
+    if(b.dead){
+      b.mesh.position.z -= 0.1; b.mesh.rotation.y += 0.2; b.mesh.scale.multiplyScalar(0.97);
+      if(b.mesh.scale.x<0.1){ scene.remove(b.mesh); S.boss=null; document.getElementById('bossBox').style.display='none'; }
+    } else {
+      b.mesh.position.z += (-12 - b.mesh.position.z) * 0.02;
+      b.mesh.position.x = Math.sin(b.phase*0.02)*3;
+      b.mesh.position.y = Math.sin(b.phase*0.05)*0.3;
+      if(b.flash>0) b.flash--;
+      b.mesh.children[0].material.emissiveIntensity = b.flash>0?1.5:0.3;
+      document.getElementById('bossFill').style.width = (b.hp/b.maxhp*100)+'%';
+      b.atkTimer--;
+      if(b.atkTimer<=0){ b.atkTimer=b.atkCooldown; fireBossAttack(b); }
+    }
+  }
+
+  S.projectiles.forEach(pr=>{
+    if(pr.type==='papers'){ pr.mesh.position.z += 0.25; pr.mesh.position.y += 0.02; pr.mesh.rotation.y += 0.2; }
+    else if(pr.type==='dash'){ pr.mesh.position.z += 0.4; }
+    else { pr.mesh.position.z += 0.18; pr.mesh.position.y = 0.2; }
+    const dx = Math.abs(pr.mesh.position.x - player.position.x);
+    const dy = Math.abs(pr.mesh.position.y - (player.position.y+1));
+    const dz = Math.abs(pr.mesh.position.z - player.position.z);
+    if(dx<1 && dy<1.8 && dz<1.2 && S.inv<=0 && !S.swinging){ takeDamage(); pr.dead=true; }
+    if(pr.mesh.position.z>8) pr.dead=true;
+  });
+  S.projectiles = S.projectiles.filter(pr=>{ if(pr.dead){ scene.remove(pr.mesh); return false; } return true; });
+
+  S.particles.forEach(p=>{
+    const pos = p.pts.geometry.attributes.position;
+    for(let i=0;i<p.velocities.length;i++){
+      pos.array[i*3]+=p.velocities[i].x*0.05; pos.array[i*3+1]+=p.velocities[i].y*0.05; pos.array[i*3+2]+=p.velocities[i].z*0.05;
+      p.velocities[i].y -= 0.2;
+    }
+    pos.needsUpdate = true; p.life--; p.pts.material.opacity = p.life/p.maxLife;
+  });
+  S.particles = S.particles.filter(p=>{ if(p.life<=0){ scene.remove(p.pts); return false; } return true; });
+
+  if(S.inv>0) S.inv--;
+  if(S.shield>0) S.shield--;
+  if(S.boost>0) S.boost--;
+  S.dist += S.speed*0.05;
+  S.score += Math.floor(S.speed*10);
+  updateHUD();
+}
+
+function takeDamage(){
+  if(S.shield>0){ S.shield=0; S.inv=60; spawnParticles(player.position,0x00ffff,15); beep(700,0.15,'sine',0.1); return; }
+  S.hp--; S.inv=90; sfxHurt();
+  spawnParticles(player.position, 0xff4444, 12);
+  if(navigator.vibrate) navigator.vibrate(100);
+  if(S.hp<=0){
+    S.over=true; S.overTime=Date.now();
+    document.getElementById('over').style.display='flex';
+    document.getElementById('oScore').textContent = S.score.toLocaleString('ru');
+    document.getElementById('oDist').textContent = Math.floor(S.dist);
+    document.getElementById('oBoss').textContent = S.bossCount;
+  }
+}
+
+function fireBossAttack(b){
+  const lane = (Math.random()*3)|0;
+  let geo, mat, type=b.type.atk;
+  if(type==='papers'){ geo=new THREE.PlaneGeometry(0.8,1); mat=new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide}); }
+  else if(type==='dash'){ geo=new THREE.SphereGeometry(0.5,8,8); mat=new THREE.MeshBasicMaterial({color:0xffffff}); }
+  else { geo=new THREE.BoxGeometry(0.6,0.4,0.6); mat=new THREE.MeshBasicMaterial({color:0x999999}); }
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(LANES[lane], type==='spikes'?0.2:2.5, b.mesh.position.z);
+  scene.add(m);
+  S.projectiles.push({mesh:m, type, dead:false});
+}
+
+function updateHUD(){
+  document.getElementById('score').textContent = S.score.toLocaleString('ru');
+  let h=''; for(let i=0;i<3;i++) h += i<S.hp?'❤':'🖤';
+  if(S.shield>0) h+=' 🛡';
+  if(S.boost>0) h+=' ⚡';
+  if(S.spidey>0) h+=' 🕷';
+  document.getElementById('hearts').textContent = h;
+  document.getElementById('dist').textContent = Math.floor(S.dist)+' м';
+  document.getElementById('hint').textContent = S.spidey>0 ? (S.swinging?'тап — отпустить':'ПАУК! тап — паутина/свинг') : 'свайпы • тап = удар';
+}
+
+// ================= КАМЕРА =================
+function updateCamera(){
+  const targetX = player.position.x*0.4;
+  camera.position.x += (targetX - camera.position.x)*0.1;
+  camera.position.z = player.position.z + 13 + (S.boost>0?2:0) + (S.swinging?-3:0);
+  camera.position.y = 6.5 + player.position.y*0.3 + (S.swinging?2:0);
+  camera.lookAt(player.position.x*0.5, 2+player.position.y*0.3, player.position.z-20);
+}
+
+// ================= LOOP =================
+let lastT = performance.now();
+function loop(t){
+  const dt = Math.min((t-lastT)/16.67, 2); lastT = t;
+  if(!S.over) update(dt);
+  updateCamera();
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+
+// ================= RESET / START =================
+function resetGame(){
+  [...S.papers,...S.obstacles].forEach(o=>scene.remove(o.mesh));
+  S.projectiles.forEach(p=>scene.remove(p.mesh));
+  S.particles.forEach(p=>scene.remove(p.pts));
+  if(S.boss) scene.remove(S.boss.mesh);
+  Object.assign(S, {
+    lane:1, laneTargetX:0, y:0, vy:0, jumping:false, sliding:0, slidingVis:0,
+    hp:3, inv:0, shield:0, boost:0, spidey:0,
+    score:0, dist:0, speed:8,
+    papers:[], obstacles:[], projectiles:[], particles:[],
+    boss:null, bossCount:0, bossTimer:40*60,
+    frame:0, runPhase:0, over:false, overTime:0, started:true,
+    attacking:0, webTarget:null,
+    swinging:false, swingAnchor:null, swingVel:new THREE.Vector3(), ropeLen:0,
+    raidActive:false, raidTimer:0, raidWave:0, raidCooldown:600
+  });
+  player.position.set(0,0,0); player.rotation.set(0,0,0); player.scale.set(1,1,1);
+  bodyMat.color.setHex(0x4499ff); bodyMat.emissive.setHex(0x001133);
+  spideyMask.visible=false; head.visible=true; eyeL.visible=false; eyeR.visible=false;
+  webLine.visible=false;
+  document.getElementById('over').style.display='none';
+  document.getElementById('bossBox').style.display='none';
+  document.getElementById('tckWarn').style.display='none';
+}
+
+document.getElementById('startBtn').onclick = ()=>{
+  initAudio();
+  document.getElementById('menu').style.display='none';
+  resetGame();
+};
+// Тап по over-экрану
+document.getElementById('over').onclick = ()=>{
+  if(Date.now()-S.overTime>600){ resetGame(); }
+};
+
+resetGame(); S.started = false;
+requestAnimationFrame(loop);
+
+// PWA: регистрация service worker не нужна для одиночного файла,
+// но манифест в data-URI даёт "Добавить на экран Домой"
+</script>
+</body>
+</html>
